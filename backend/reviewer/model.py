@@ -1,4 +1,7 @@
 import base64
+import io
+import logging
+import math
 import os
 import time
 from collections.abc import Callable
@@ -10,12 +13,22 @@ from pydantic import BaseModel, ValidationError
 
 load_dotenv()
 
+log = logging.getLogger(__name__)
+
 DEFAULT_MODELS = {"detector": "ollama:qwen3-vl:30b", "judge": "ollama:qwen3:32b", "critic": "ollama:qwen3:32b"}
 Role = Literal["detector", "judge", "critic"]
 
 
 class ModelError(RuntimeError):
     pass
+
+
+class PaidModelError(ModelError):
+    """A paid call that finished but gave no usable answer, so its cost still has to be recorded"""
+
+    def __init__(self, message: str, tokens_in: int, tokens_out: int, cost_usd: float) -> None:
+        super().__init__(message)
+        self.tokens_in, self.tokens_out, self.cost_usd = tokens_in, tokens_out, cost_usd
 
 
 class UsageLog:
@@ -49,7 +62,9 @@ class UsageLog:
 
 USAGE = UsageLog()
 
-Reply = tuple[str, int, int]
+# text, tokens in, tokens out, and optionally the cost in USD
+Reply = tuple
+
 Provider = Callable[..., Reply]
 
 
@@ -163,6 +178,148 @@ def openai(model, prompt, system, images, schema, temperature, timeout) -> Reply
     return text, usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0)
 
 
+# USD per million tokens: input, output, cache read, cache write (5 minute)
+# source: claude-api skill model table (cached 2026-11-03), cache write is 1.25x input
+PRICES: dict[str, tuple[float, float, float, float]] = {
+    "claude-opus-5-5": (4.0, 20.0, 0.20, 5.0),
+    "claude-opus-5": (5.0, 25.0, 0.50, 6.25),
+    "claude-sonnet-5-5": (2.0, 10.0, 0.10, 2.5),
+    "claude-sonnet-5": (2.0, 10.0, 0.20, 2.5),
+}
+DEFAULT_MAX_TOKENS = 16000
+# upper bounds used only to reserve budget before a call, so they must err high
+IMAGE_TOKENS_FALLBACK = 6000
+CHARS_PER_TOKEN_WORST = 2.0
+REQUEST_OVERHEAD_TOKENS = 2000
+# options that only some providers understand, other providers never receive them
+OPTION_PROVIDERS = {"anthropic"}
+_SCHEMA_UNSUPPORTED = {"title", "default", "maxItems", "minItems", "minLength", "maxLength", "minimum", "maximum"}
+
+
+def _sdk():
+    # imported late so the other providers work without the package
+    try:
+        import anthropic as sdk
+    except ImportError as e:
+        raise ModelError("the anthropic package is not installed") from e
+    return sdk
+
+
+def _strict_schema(node):
+    # structured outputs reject some constraints that pydantic emits, the caller validates those instead
+    if isinstance(node, list):
+        return [_strict_schema(n) for n in node]
+    if not isinstance(node, dict):
+        return node
+    out = {}
+    for key, value in node.items():
+        if key in _SCHEMA_UNSUPPORTED:
+            continue
+        if key in ("properties", "$defs"):
+            out[key] = {name: _strict_schema(sub) for name, sub in value.items()}
+        else:
+            out[key] = _strict_schema(value)
+    if out.get("type") == "object":
+        out["additionalProperties"] = False
+    return out
+
+
+def _image_tokens(jpeg: bytes) -> int:
+    from PIL import Image
+
+    try:
+        with Image.open(io.BytesIO(jpeg)) as im:
+            width, height = im.size
+    except Exception:
+        return IMAGE_TOKENS_FALLBACK
+    return math.ceil(width * height / 750)
+
+
+def _worst_case_usd(prices, prompt: str, system: str | None, images: list[bytes], max_tokens: int) -> float:
+    chars = len(prompt) + len(system or "")
+    tokens_in = math.ceil(chars / CHARS_PER_TOKEN_WORST) + sum(_image_tokens(i) for i in images) + REQUEST_OVERHEAD_TOKENS
+    return (tokens_in * max(prices[0], prices[3]) + max_tokens * prices[1]) / 1e6
+
+
+def _actual_usd(prices, usage) -> float:
+    plain = usage.input_tokens or 0
+    read = getattr(usage, "cache_read_input_tokens", None) or 0
+    wrote = getattr(usage, "cache_creation_input_tokens", None) or 0
+    return (plain * prices[0] + (usage.output_tokens or 0) * prices[1] + read * prices[2] + wrote * prices[3]) / 1e6
+
+
+def anthropic_provider(
+    model, prompt, system, images, schema, temperature, timeout, effort=None, max_tokens=None
+) -> Reply:
+    # no temperature: current Claude models reject sampling parameters
+    from reviewer import budget  # budget imports ModelError from here
+
+    key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+    if not key:
+        raise ModelError("ANTHROPIC_API_KEY is not set, it is required for anthropic models")
+    prices = PRICES.get(model)
+    if prices is None:
+        raise ModelError(f"no price known for anthropic model {model!r}, choose from {sorted(PRICES)}")
+    max_tokens = max_tokens or DEFAULT_MAX_TOKENS
+
+    content: list[dict] = [
+        {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": b}} for b in _b64(images)
+    ]
+    content.append({"type": "text", "text": prompt})
+    request: dict[str, Any] = {
+        "model": model, "max_tokens": max_tokens, "messages": [{"role": "user", "content": content}],
+    }
+    if system:
+        request["system"] = system
+    output_config: dict[str, Any] = {}
+    if effort:
+        output_config["effort"] = effort
+    if schema is not None:
+        output_config["format"] = {"type": "json_schema", "schema": _strict_schema(schema.model_json_schema())}
+    if output_config:
+        request["output_config"] = output_config
+
+    sdk = _sdk()
+    try:
+        # retries off, so every attempt is one reservation
+        client = sdk.Anthropic(api_key=key, max_retries=0, timeout=timeout)
+    except sdk.AnthropicError as e:
+        raise ModelError(f"could not create the anthropic client: {type(e).__name__}") from e
+
+    ticket = budget.reserve(_worst_case_usd(prices, prompt, system, images, max_tokens))
+    try:
+        # streaming, because a large max_tokens is refused without it
+        with client.messages.stream(**request) as stream:
+            message = stream.get_final_message()
+    except sdk.APIStatusError as e:
+        if 400 <= e.status_code < 500 and e.status_code != 408:
+            budget.settle(ticket, 0.0)  # rejected before any generation
+        raise ModelError(f"anthropic returned {e.status_code} ({getattr(e, 'type', None) or type(e).__name__})") from e
+    except sdk.AnthropicError as e:
+        # timeouts and dropped connections may still have been billed, so the reservation stays
+        raise ModelError(f"anthropic request failed: {type(e).__name__}") from e
+
+    cost = _actual_usd(prices, message.usage)
+    try:
+        budget.settle(ticket, cost)
+    except ModelError:
+        log.warning("could not settle the spend ledger, the reservation stays")
+    usage = message.usage
+    tokens_in = (usage.input_tokens or 0) + (getattr(usage, "cache_read_input_tokens", None) or 0) + (
+        getattr(usage, "cache_creation_input_tokens", None) or 0
+    )
+    tokens_out = usage.output_tokens or 0
+    reason = message.stop_reason
+    if reason == "refusal":
+        raise PaidModelError(f"{model} declined to answer", tokens_in, tokens_out, cost)
+    if reason == "max_tokens":
+        raise PaidModelError(f"{model} reply was cut off at {max_tokens} tokens", tokens_in, tokens_out, cost)
+    text = "".join(b.text for b in message.content if b.type == "text")
+    if reason != "end_turn" or not text:
+        raise PaidModelError(f"{model} gave no usable reply (stop reason {reason})", tokens_in, tokens_out, cost)
+    return text, tokens_in, tokens_out, cost
+
+
 FAKE_QUEUE: list[str | Callable[[str], str]] = []
 FAKE_CALLS: list[dict] = []
 
@@ -184,7 +341,7 @@ def fake(model, prompt, system, images, schema, temperature, timeout) -> Reply:
     return text, len(prompt), len(text)
 
 
-PROVIDERS: dict[str, Provider] = {"ollama": ollama, "openai": openai, "fake": fake}
+PROVIDERS: dict[str, Provider] = {"ollama": ollama, "openai": openai, "fake": fake, "anthropic": anthropic_provider}
 
 
 def ask(
@@ -197,6 +354,8 @@ def ask(
     temperature: float = 0.0,
     timeout: float = 600,
     task: str = "",
+    effort: str | None = None,
+    max_tokens: int | None = None,
 ) -> BaseModel | str:
     provider_name, model = parse_spec(spec)
     provider = PROVIDERS.get(provider_name)
@@ -205,10 +364,17 @@ def ask(
 
     def call(text_prompt: str) -> str:
         started = time.monotonic()
-        text, tokens_in, tokens_out = provider(
-            model, text_prompt, system, images or [], schema, temperature, timeout
-        )
-        USAGE.add(spec, task, tokens_in, tokens_out, time.monotonic() - started)
+        options = {}
+        if provider_name in OPTION_PROVIDERS:
+            options = {k: v for k, v in (("effort", effort), ("max_tokens", max_tokens)) if v is not None}
+        try:
+            text, tokens_in, tokens_out, *rest = provider(
+                model, text_prompt, system, images or [], schema, temperature, timeout, **options
+            )
+        except PaidModelError as e:
+            USAGE.add(spec, task, e.tokens_in, e.tokens_out, time.monotonic() - started, e.cost_usd)
+            raise
+        USAGE.add(spec, task, tokens_in, tokens_out, time.monotonic() - started, rest[0] if rest else 0.0)
         return text
 
     text = call(prompt)
