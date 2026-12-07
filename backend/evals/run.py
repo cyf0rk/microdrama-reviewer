@@ -15,6 +15,7 @@ from reviewer.director import review_episode
 from reviewer.model import USAGE, ModelError, model_for
 from reviewer.pipeline import NAMES, review_detectors
 from reviewer.schema import Issue, format_timecode
+from reviewer.watcher import review_video
 
 System = Callable[[Unit], list[Issue]]
 
@@ -33,7 +34,13 @@ def make_systems(args: argparse.Namespace) -> dict[str, System]:
     def director_system(unit: Unit) -> list[Issue]:
         return review_episode(unit.video_path)
 
-    return {"random": random_system, "naive": naive_system, "pipeline": pipeline_system, "director": director_system}
+    def watcher_system(unit: Unit) -> list[Issue]:
+        return review_video(unit.video_path)
+
+    return {
+        "random": random_system, "naive": naive_system, "pipeline": pipeline_system,
+        "director": director_system, "watcher": watcher_system,
+    }
 
 
 def by_source(issues_hit: list[Issue], issues_missed: list[Issue]) -> dict[str, dict[str, int]]:
