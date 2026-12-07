@@ -10,6 +10,7 @@ from evals.dataset import Unit, load_units, video_duration
 from evals.judge import make_judge
 from evals.match import MatchResult, match
 from evals.random_baseline import random_expectation, random_issues
+from reviewer.baseline import review_naive
 from reviewer.model import USAGE, ModelError, model_for
 from reviewer.schema import Issue, format_timecode
 
@@ -21,7 +22,10 @@ def make_systems(args: argparse.Namespace) -> dict[str, System]:
         rng = random.Random(f"{args.seed}/{unit.key}")
         return random_issues(args.k, video_duration(unit.video_path), rng)
 
-    return {"random": random_system}
+    def naive_system(unit: Unit) -> list[Issue]:
+        return review_naive(unit.video_path, args.detector_model)
+
+    return {"random": random_system, "naive": naive_system}
 
 
 def unit_metrics(unit: Unit, result: MatchResult, rand_recall: float, rand_precision: float) -> dict:
@@ -114,8 +118,10 @@ def main() -> None:
     parser.add_argument("--data", default="data")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--judge", action="store_true", help="confirm timecode matches with an LLM judge")
+    parser.add_argument("--detector-model", default=None, help="overrides DETECTOR_MODEL")
     parser.add_argument("--judge-model", default=None, help="overrides JUDGE_MODEL")
     args = parser.parse_args()
+    args.detector_model = args.detector_model or model_for("detector")
     args.judge_model = args.judge_model or model_for("judge")
 
     systems = make_systems(args)
@@ -168,7 +174,7 @@ def main() -> None:
         json.dumps(
             {
                 "args": vars(args),
-                "models": {"judge": args.judge_model if args.judge else None},
+                "models": {"detector": args.detector_model, "judge": args.judge_model if args.judge else None},
                 "judged": args.judge,
                 "random_baseline": "timecode_only_no_judge",
                 "units": rows,

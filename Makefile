@@ -2,7 +2,7 @@
 UV := uv run --project backend
 
 SPLIT ?= dev
-SYSTEM ?= random
+SYSTEM ?= naive
 
 .PHONY: install doctor eval test
 
