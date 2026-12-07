@@ -7,7 +7,7 @@ settings:
 dependencies:
   next:
     specifier: ^16.5.1
-    version: 16.5.1(@types/node@26.6.11)(react-dom@19.3.1)(react@19.3.1)
+    version: 16.5.1(@playwright/test@1.65.2)(@types/node@26.6.11)(react-dom@19.3.1)(react@19.3.1)
   react:
     specifier: ^19.3.1
     version: 19.3.1
@@ -16,6 +16,9 @@ dependencies:
     version: 19.3.1(react@19.3.1)
 
 devDependencies:
+  '@playwright/test':
+    specifier: ^1.65.2
+    version: 1.65.2
   '@types/node':
     specifier: ^26.6.11
     version: 26.6.11
@@ -475,6 +478,13 @@ packages:
     dev: false
     optional: true
 
+  /@playwright/test@1.65.2:
+    resolution: {integrity: sha512-YCNiTHPXCL7V3SOXfjAW27WcmwhqtInvsSbz8by1nRKZ7n6/GGgZfXtEx2ALLs+yUpiMptPFCT9V4HskTVw8Tg==}
+    engines: {node: '>=20'}
+    hasBin: true
+    dependencies:
+      playwright: 1.65.2
+
   /@swc/helpers@0.5.24:
     resolution: {integrity: sha512-6tcXo4kA8HgGO7AVmawB57RYi/piBPYVHVcO6dXjX+SZw8GoHmi262sp4v2Ha2kNP9Cx84qei27yT+fjS1lxgg==}
     dev: false
@@ -708,7 +718,7 @@ packages:
     hasBin: true
     dev: false
 
-  /next@16.5.1(@types/node@26.6.11)(react-dom@19.3.1)(react@19.3.1):
+  /next@16.5.1(@playwright/test@1.65.2)(@types/node@26.6.11)(react-dom@19.3.1)(react@19.3.1):
     resolution: {integrity: sha512-xGxfPz9+YECp/Cc9ayKaIYvAJ9QvsHIcI3EI2dffX0f4XRN6JJTOGuys7zZVvQPfYCC5turaww9qfpUjrhGCHw==}
     engines: {node: '>=20.9.0'}
     hasBin: true
@@ -731,6 +741,7 @@ packages:
     dependencies:
       '@next/env': 16.5.1
       '@next/safe-image-optimization': 0.0.5
+      '@playwright/test': 1.65.2
       '@swc/helpers': 0.5.24
       baseline-browser-mapping: 2.11.42
       caniuse-lite: 1.0.30001832
@@ -758,6 +769,18 @@ packages:
   /picocolors@1.1.1:
     resolution: {integrity: sha512-xceH2snhtb5M9liqDsmEw56le376mTZkEX/jEb/RxNFyegNul7eNslCXP9FDj/Lcu0X8KEyMceP2ntpaHrDEVA==}
     dev: false
+
+  /playwright-core@1.65.2:
+    resolution: {integrity: sha512-aHu9F46Mx5ha9iiB+VLZMUUtex3PBw4am9MHptc0IXaJhz++6YXsH96eEyThwCwMkIUiB8TdZcwXqnb3xKDzmA==}
+    engines: {node: '>=20'}
+    hasBin: true
+
+  /playwright@1.65.2:
+    resolution: {integrity: sha512-Bfg9lfUnqknFzjWrvz2GMckl656TWYwDHiR+T8MQK1V+Sp1D+ODuxpcsnMQ31BYH+LBiKs6kXRMInesqO8F41w==}
+    engines: {node: '>=20'}
+    hasBin: true
+    dependencies:
+      playwright-core: 1.65.2
 
   /postcss@8.5.23:
     resolution: {integrity: sha512-g50586zr4bZmwFiTlflMu8E0bDTb5I5gertgwAKmsdUlTQIhZtunzUlD1WSzwcVWPoAVpsrA6vlfCD7oXvRwgg==}

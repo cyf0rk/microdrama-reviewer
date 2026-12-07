@@ -188,6 +188,7 @@ ol {
 .text {
   display: block;
   margin-top: 4px;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 700px) {

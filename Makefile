@@ -4,7 +4,7 @@ UV := uv run --project backend
 SPLIT ?= dev
 SYSTEM ?= naive
 
-.PHONY: install doctor eval test api web
+.PHONY: install doctor eval test api web e2e
 
 install:
 	uv sync --project backend
@@ -25,3 +25,7 @@ api:
 
 web:
 	cd frontend && pnpm dev --hostname 127.0.0.1 --port 3000
+
+# builds the frontend into .next-e2e and runs it against the real API with a faked review engine
+e2e:
+	cd frontend && pnpm exec playwright test

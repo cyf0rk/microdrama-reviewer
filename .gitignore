@@ -37,6 +37,10 @@ htmlcov/
 node_modules/
 .pnpm-store/
 .next/
+.next-e2e/
+test-results/
+playwright-report/
+blob-report/
 out/
 next-env.d.ts
 *.tsbuildinfo
