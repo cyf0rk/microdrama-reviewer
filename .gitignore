@@ -1,0 +1,54 @@
+# Client material: confidential, must never reach the remote
+data/
+CLAUDE.local.md
+
+# Eval output and pipeline artifacts, these contain episode names, timecodes and frames
+runs/
+cache/
+frames/
+uploads/
+*.mp4
+*.mov
+*.wav
+*.mp3
+
+# Secrets and cloud credentials (GCP service account keys, API keys)
+.env
+.env.*
+!.env.example
+*-sa.json
+*credentials*.json
+application_default_credentials.json
+
+# Python / uv
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Next.js frontend (web/)
+node_modules/
+.next/
+out/
+next-env.d.ts
+*.tsbuildinfo
+.vercel/
+npm-debug.log*
+pnpm-debug.log*
+
+# Claude Code per-user state, shared project config stays tracked
+.claude/settings.local.json
+.claude/.cc-writes/
+
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
