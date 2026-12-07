@@ -7,8 +7,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from evals.dataset import Unit, load_units, video_duration
+from evals.judge import make_judge
 from evals.match import MatchResult, match
 from evals.random_baseline import random_expectation, random_issues
+from reviewer.model import USAGE, ModelError, model_for
 from reviewer.schema import Issue, format_timecode
 
 System = Callable[[Unit], list[Issue]]
@@ -45,6 +47,25 @@ def unit_metrics(unit: Unit, result: MatchResult, rand_recall: float, rand_preci
     }
 
 
+def failed_row(unit: Unit, error: str, system_s: float) -> dict:
+    return {
+        "key": unit.key,
+        "notes": len(unit.notes),
+        "issues": 0,
+        "matched": 0,
+        "recall": 0.0,
+        "precision": 0.0,
+        "mean_abs_dt": 0.0,
+        "judged": False,
+        "random_recall": 0.0,
+        "random_precision": 0.0,
+        "lift": 0.0,
+        "failed": True,
+        "error": error,
+        "system_s": system_s,
+    }
+
+
 def totals(rows: list[dict]) -> dict:
     notes = sum(r["notes"] for r in rows)
     issues = sum(r["issues"] for r in rows)
@@ -63,6 +84,7 @@ def totals(rows: list[dict]) -> dict:
         "random_recall": rand_recall,
         "random_precision": rand_prec_hits / issues if issues else 0.0,
         "lift": recall - rand_recall,
+        "failed_units": sum(1 for r in rows if r.get("failed")),
     }
 
 
@@ -72,6 +94,9 @@ def print_table(rows: list[dict]) -> None:
     print(head)
     print("-" * len(head))
     for r in rows:
+        if r.get("failed"):
+            print(f"{r['key']:<{width}} {r['notes']:>5} {'FAILED':>4}")
+            continue
         print(
             f"{r['key']:<{width}} {r['notes']:>5} {r['issues']:>4} {r['matched']:>4} "
             f"{r['recall']:>5.2f} {r['precision']:>5.2f} {r['random_recall']:>5.2f} "
@@ -88,7 +113,10 @@ def main() -> None:
     parser.add_argument("--k", type=int, default=15)
     parser.add_argument("--data", default="data")
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--judge", action="store_true", help="confirm timecode matches with an LLM judge")
+    parser.add_argument("--judge-model", default=None, help="overrides JUDGE_MODEL")
     args = parser.parse_args()
+    args.judge_model = args.judge_model or model_for("judge")
 
     systems = make_systems(args)
     if args.system not in systems:
@@ -101,21 +129,34 @@ def main() -> None:
     except PermissionError as e:
         parser.exit(2, f"error: {e}\n")
 
+    judge = make_judge(args.judge_model) if args.judge else None
+    USAGE.reset()
     rows = []
     for unit in units:
         unit_started = time.monotonic()
-        issues = system(unit)
-        system_s = time.monotonic() - unit_started
-        result = match(issues, unit.notes, args.tol)
-        rand_recall, rand_precision = random_expectation(
-            unit.notes, video_duration(unit.video_path), len(issues), args.tol, seed=args.seed
-        )
+        try:
+            issues = system(unit)
+            system_s = time.monotonic() - unit_started
+            result = match(issues, unit.notes, args.tol, judge)
+            rand_recall, rand_precision = random_expectation(
+                unit.notes, video_duration(unit.video_path), len(issues), args.tol, seed=args.seed
+            )
+        except ModelError as e:
+            rows.append(failed_row(unit, str(e)[:300], time.monotonic() - unit_started))
+            continue
         row = unit_metrics(unit, result, rand_recall, rand_precision)
         row["system_s"] = system_s
         rows.append(row)
 
     total = totals(rows)
     print_table(rows + [total])
+    if args.judge:
+        print("rRec/rPrec: random baseline, timecode only (no judge), an upper bound for free hits")
+    failures = [r for r in rows if r.get("failed")]
+    if failures:
+        print(f"\n{len(failures)} unit(s) FAILED (counted as 0 issues in totals):")
+        for r in failures:
+            print(f"  {r['key']}: {r['error']}")
     elapsed = time.monotonic() - started
 
     now = datetime.now(timezone.utc)
@@ -127,8 +168,13 @@ def main() -> None:
         json.dumps(
             {
                 "args": vars(args),
+                "models": {"judge": args.judge_model if args.judge else None},
+                "judged": args.judge,
+                "random_baseline": "timecode_only_no_judge",
                 "units": rows,
                 "totals": total,
+                "usage": USAGE.totals(),
+                "usage_records": USAGE.records,
                 "elapsed_s": elapsed,
             },
             indent=2,
@@ -136,8 +182,8 @@ def main() -> None:
     )
     with (runs / "log.md").open("a") as log:
         log.write(
-            f"- {stamp} system={args.system} split={args.split} tol={args.tol} "
+            f"- {stamp} system={args.system} split={args.split} judged={args.judge} tol={args.tol} "
             f"notes={total['notes']} issues={total['issues']} matched={total['matched']} "
-            f"recall={total['recall']:.3f} precision={total['precision']:.3f} lift={total['lift']:+.3f}\n"
+            f"recall={total['recall']:.3f} precision={total['precision']:.3f} lift={total['lift']:+.3f} failed={total['failed_units']}\n"
         )
     print(f"\nwrote {out}\nelapsed {elapsed:.1f}s")

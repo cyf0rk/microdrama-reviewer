@@ -29,9 +29,10 @@ make doctor
 
 ```
 make eval SYSTEM=random
+make eval SYSTEM=random ARGS=--judge
 ```
 
-`random` is the timecode-only chance baseline: what guessing timestamps scores for free.
+`random` is the timecode-only chance baseline. `--judge` makes the judge model confirm that a timecode match is really the same problem; the random baseline is always computed without the judge, so it is an upper bound for free hits. A unit whose model call fails is shown as FAILED and counted as 0 issues, and the run continues.
 
 ## Tests
 
@@ -41,7 +42,7 @@ make test
 
 ## Swapping models
 
-Models are `<provider>:<model>` specs, split on the first colon: `ollama:qwen3-vl:30b`, `openai:gemma-3-27b` (any OpenAI-compatible server, set `OPENAI_BASE_URL`). Set `DETECTOR_MODEL` / `JUDGE_MODEL` in `.env`.
+Models are `<provider>:<model>` specs, split on the first colon: `ollama:qwen3-vl:30b`, `openai:gemma-3-27b` (any OpenAI-compatible server, set `OPENAI_BASE_URL`). Set `DETECTOR_MODEL` / `JUDGE_MODEL` in `.env`, or pass `--judge-model` through `ARGS`.
 
 ## Holdout
 
@@ -49,4 +50,4 @@ The holdout split is locked. It loads only with `--confirm-holdout`; use it spar
 
 ## Results
 
-Runs are written to `runs/` (gitignored): one JSON per run plus a line in `log.md`.
+Runs are written to `runs/` (gitignored): one JSON per run with model specs, usage totals, per-unit timings and errors, `log.md`, and `judge_cache.json` so re-scoring is free.
