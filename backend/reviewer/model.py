@@ -10,8 +10,8 @@ from pydantic import BaseModel, ValidationError
 
 load_dotenv()
 
-DEFAULT_MODELS = {"detector": "ollama:qwen3-vl:30b", "judge": "ollama:qwen3:32b"}
-Role = Literal["detector", "judge"]
+DEFAULT_MODELS = {"detector": "ollama:qwen3-vl:30b", "judge": "ollama:qwen3:32b", "critic": "ollama:qwen3:32b"}
+Role = Literal["detector", "judge", "critic"]
 
 
 class ModelError(RuntimeError):
@@ -102,6 +102,8 @@ def ollama_payload(
         "options": {
             "temperature": temperature,
             "num_ctx": int(os.environ.get("OLLAMA_NUM_CTX", "32768")),
+            # without a cap a rambling reply runs until the context is full
+            "num_predict": int(os.environ.get("OLLAMA_NUM_PREDICT", "4096")),
         },
     }
     think = os.environ.get("OLLAMA_THINK", "false").lower()

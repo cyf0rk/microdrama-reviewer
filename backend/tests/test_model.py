@@ -82,6 +82,7 @@ def test_usage_logged_per_call():
 def test_ollama_payload_and_usage(monkeypatch):
     monkeypatch.setenv("OLLAMA_HOST", "http://h:1")
     monkeypatch.delenv("OLLAMA_NUM_CTX", raising=False)
+    monkeypatch.delenv("OLLAMA_NUM_PREDICT", raising=False)
     seen: list = []
     mock_client(
         monkeypatch,
@@ -98,7 +99,7 @@ def test_ollama_payload_and_usage(monkeypatch):
     assert body["model"] == "qwen3-vl:30b"
     assert body["stream"] is False
     assert body["keep_alive"] == "10m"
-    assert body["options"] == {"temperature": 0.0, "num_ctx": 32768}
+    assert body["options"] == {"temperature": 0.0, "num_ctx": 32768, "num_predict": 4096}
     assert body["format"] == Answer.model_json_schema()
     assert body["messages"][0] == {"role": "system", "content": "sys"}
     assert body["messages"][1]["images"] == [base64.b64encode(b"\xff\xd8x").decode()]
