@@ -39,9 +39,13 @@ def setup(monkeypatch):
     return state
 
 
-def reply(*notes) -> str:
+def reply(*notes, consistency=()) -> str:
+    changes = [
+        {"shot": s, "moment": "start", "category": c, "description": f"hair {s}", "severity": "minor"}
+        for s, c in consistency
+    ]
     return json.dumps(
-        {"issues": [{"shot": s, "moment": m, "category": "pacing", "description": f"d{s}", "severity": "minor"} for s, m in notes]}
+        {"consistency": changes, "issues": [{"shot": s, "moment": m, "category": "pacing", "description": f"d{s}", "severity": "minor"} for s, m in notes]}
     )
 
 
@@ -54,7 +58,8 @@ def test_request_has_sheets_dialogue_prompt_and_schema(setup):
     assert call["system"] == director.SYSTEM
     assert 'SHOT 0 [0:00.0 to 0:10.0, 10.0s] dialogue: "hello"' in call["prompt"]
     assert "SHOT 1 [0:10.0 to 0:20.0, 10.0s] no dialogue" in call["prompt"]
-    assert "Give at most 20 notes, best first" in call["prompt"]
+    assert "give at most 20 notes, best first" in call["prompt"]
+    assert "hair, outfit" in call["prompt"] and "at most 6 separate notes" in call["prompt"]
     props = call["schema"].model_json_schema()["$defs"]["_Note"]["properties"]
     assert set(props) == {"shot", "moment", "category", "description", "severity"}
 
@@ -86,12 +91,27 @@ def test_unknown_shots_dropped_and_list_capped(setup):
     assert len(issues) == 19
 
 
+def test_consistency_notes_have_their_own_cap_and_source(setup):
+    issues = [(i % 9, "start") for i in range(20)]
+    set_fake_responses(reply(*issues, consistency=[(i, "character_consistency") for i in range(8)]))
+    found = director.review_episode(Path("v.mp4"), "fake:m")
+    assert [i.description for i in found if i.source == "consistency"] == [f"hair {i}" for i in range(6)]
+    assert sum(i.source == "director" for i in found) == 20
+
+
+def test_consistency_list_only_takes_core_categories(setup):
+    bad = reply(consistency=[(0, "pacing")])
+    set_fake_responses(bad, bad)
+    with pytest.raises(model.ModelError):
+        director.review_episode(Path("v.mp4"), "fake:m")
+
+
 def test_model_comes_from_argument_env_or_default(setup, monkeypatch):
     seen = []
 
     def fake_ask(spec, prompt, **kw):
         seen.append((spec, kw))
-        return director._Reply(issues=[])
+        return director._Reply(issues=[], consistency=[])
 
     monkeypatch.setattr(director, "ask", fake_ask)
     monkeypatch.delenv("DIRECTOR_MODEL", raising=False)
