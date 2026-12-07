@@ -4,10 +4,11 @@ UV := uv run --project backend
 SPLIT ?= dev
 SYSTEM ?= naive
 
-.PHONY: install doctor eval test
+.PHONY: install doctor eval test api web
 
 install:
 	uv sync --project backend
+	cd frontend && pnpm install
 
 doctor:
 	$(UV) doctor
@@ -17,3 +18,10 @@ eval:
 
 test:
 	uv run --directory backend pytest -q
+
+# run from the repo root so the pipeline's relative cache/ paths resolve here
+api:
+	$(UV) uvicorn api.main:app --host 127.0.0.1 --port 8000
+
+web:
+	cd frontend && pnpm dev --hostname 127.0.0.1 --port 3000

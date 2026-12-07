@@ -35,6 +35,7 @@ htmlcov/
 
 # Next.js frontend (web/)
 node_modules/
+.pnpm-store/
 .next/
 out/
 next-env.d.ts
