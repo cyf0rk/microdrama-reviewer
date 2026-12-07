@@ -12,6 +12,7 @@ from evals.match import MatchResult, match
 from evals.random_baseline import random_expectation, random_issues
 from reviewer.baseline import review_naive
 from reviewer.model import USAGE, ModelError, model_for
+from reviewer.pipeline import NAMES, review_detectors
 from reviewer.schema import Issue, format_timecode
 
 System = Callable[[Unit], list[Issue]]
@@ -25,7 +26,21 @@ def make_systems(args: argparse.Namespace) -> dict[str, System]:
     def naive_system(unit: Unit) -> list[Issue]:
         return review_naive(unit.video_path, args.detector_model)
 
-    return {"random": random_system, "naive": naive_system}
+    def pipeline_system(unit: Unit) -> list[Issue]:
+        return review_detectors(unit.video_path, args.detectors, args.detector_model)
+
+    return {"random": random_system, "naive": naive_system, "pipeline": pipeline_system}
+
+
+def by_source(issues_hit: list[Issue], issues_missed: list[Issue]) -> dict[str, dict[str, int]]:
+    out: dict[str, dict[str, int]] = {}
+    for hit, group in ((1, issues_hit), (0, issues_missed)):
+        for i in group:
+            if i.source:
+                row = out.setdefault(i.source, {"issues": 0, "hits": 0})
+                row["issues"] += 1
+                row["hits"] += hit
+    return out
 
 
 def unit_metrics(unit: Unit, result: MatchResult, rand_recall: float, rand_precision: float) -> dict:
@@ -48,6 +63,7 @@ def unit_metrics(unit: Unit, result: MatchResult, rand_recall: float, rand_preci
         + [i.model_dump() | {"matched": False} for i in result.extra_issues],
         "missed_timecodes": [format_timecode(n.time) for n in result.missed_notes],
         "extra_timecodes": [i.timecode for i in result.extra_issues],
+        "by_source": by_source([i for i, _, _ in result.pairs], result.extra_issues),
     }
 
 
@@ -70,6 +86,16 @@ def failed_row(unit: Unit, error: str, system_s: float) -> dict:
     }
 
 
+def sum_sources(rows: list[dict]) -> dict[str, dict[str, int]]:
+    out: dict[str, dict[str, int]] = {}
+    for r in rows:
+        for name, c in r.get("by_source", {}).items():
+            row = out.setdefault(name, {"issues": 0, "hits": 0})
+            row["issues"] += c["issues"]
+            row["hits"] += c["hits"]
+    return out
+
+
 def totals(rows: list[dict]) -> dict:
     notes = sum(r["notes"] for r in rows)
     issues = sum(r["issues"] for r in rows)
@@ -89,6 +115,7 @@ def totals(rows: list[dict]) -> dict:
         "random_precision": rand_prec_hits / issues if issues else 0.0,
         "lift": recall - rand_recall,
         "failed_units": sum(1 for r in rows if r.get("failed")),
+        "by_source": sum_sources(rows),
     }
 
 
@@ -106,6 +133,9 @@ def print_table(rows: list[dict]) -> None:
             f"{r['recall']:>5.2f} {r['precision']:>5.2f} {r['random_recall']:>5.2f} "
             f"{r['random_precision']:>5.2f} {r['lift']:>+6.2f}"
         )
+        if r.get("by_source"):
+            sources = ", ".join(f"{n} {c['hits']}/{c['issues']}" for n, c in sorted(r["by_source"].items()))
+            print(f"{'':<{width}}   by source (hits/issues): {sources}")
 
 
 def main() -> None:
@@ -119,10 +149,18 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--judge", action="store_true", help="confirm timecode matches with an LLM judge")
     parser.add_argument("--detector-model", default=None, help="overrides DETECTOR_MODEL")
+    parser.add_argument(
+        "--detectors", default=None, help=f"comma separated subset for --system pipeline, default all of {','.join(NAMES)}"
+    )
     parser.add_argument("--judge-model", default=None, help="overrides JUDGE_MODEL")
     args = parser.parse_args()
     args.detector_model = args.detector_model or model_for("detector")
     args.judge_model = args.judge_model or model_for("judge")
+
+    args.detectors = [n.strip() for n in args.detectors.split(",") if n.strip()] if args.detectors else None
+    unknown = [n for n in args.detectors or [] if n not in NAMES]
+    if unknown:
+        parser.error(f"unknown detector(s) {unknown}, choose from {sorted(NAMES)}")
 
     systems = make_systems(args)
     if args.system not in systems:

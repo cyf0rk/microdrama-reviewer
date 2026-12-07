@@ -38,3 +38,30 @@ def test_failed_system_recorded_and_run_continues(tmp_path, monkeypatch, capsys)
     assert saved["totals"]["notes"] == 2
     assert saved["judged"] is False
     assert {"calls", "tokens_in", "tokens_out", "seconds", "cost_usd"} <= saved["usage"].keys()
+
+
+def test_by_source_counts_in_rows_and_totals(tmp_path, monkeypatch, capsys):
+    units = [Unit("s", "e1", 1, tmp_path / "a.mp4", [Note(5.0, "n")], "dev")]
+
+    def system(unit: Unit) -> list[Issue]:
+        return [
+            Issue(time=5.0, category="story", description="d", severity="minor", source="story"),
+            Issue(time=15.0, category="pacing", description="d", severity="minor", source="pacing"),
+        ]
+
+    monkeypatch.setattr(run, "load_units", lambda *a, **k: units)
+    monkeypatch.setattr(run, "video_duration", lambda p: 20.0)
+    monkeypatch.setattr(run, "make_systems", lambda args: {"random": system})
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["evals", "--split", "dev"])
+    run.main()
+
+    assert "pacing 0/1, story 1/1" in capsys.readouterr().out
+    saved = json.loads(next(Path("runs").glob("*_random_dev.json")).read_text())
+    assert saved["totals"]["by_source"] == {"story": {"issues": 1, "hits": 1}, "pacing": {"issues": 1, "hits": 0}}
+
+
+def test_unknown_detector_is_rejected(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["evals", "--split", "dev", "--detectors", "clarity,nope"])
+    with pytest.raises(SystemExit):
+        run.main()
