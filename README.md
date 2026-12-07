@@ -21,8 +21,24 @@ Requires [uv](https://docs.astral.sh/uv/). Run from the repo root:
 make install
 ```
 
+## Run eval
+
+```
+make eval SYSTEM=random
+```
+
+`random` is the timecode-only chance baseline: what guessing timestamps scores for free.
+
 ## Tests
 
 ```
 make test
 ```
+
+## Holdout
+
+The holdout split is locked. It loads only with `--confirm-holdout`; use it sparingly, for final numbers.
+
+## Results
+
+Runs are written to `runs/` (gitignored): one JSON per run plus a line in `log.md`.
