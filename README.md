@@ -11,10 +11,18 @@ data/       episodes and notes, gitignored
 runs/       eval results, gitignored
 ```
 
+Run every command from the repo root.
+
 ## Setup
 
 Requires [uv](https://docs.astral.sh/uv/). Run from the repo root:
 
 ```
 make install
+```
+
+## Tests
+
+```
+make test
 ```
