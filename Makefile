@@ -4,10 +4,13 @@ UV := uv run --project backend
 SPLIT ?= dev
 SYSTEM ?= random
 
-.PHONY: install eval test
+.PHONY: install doctor eval test
 
 install:
 	uv sync --project backend
+
+doctor:
+	$(UV) doctor
 
 eval:
 	$(UV) evals --split $(SPLIT) --system $(SYSTEM) $(ARGS)

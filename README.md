@@ -15,11 +15,15 @@ Run every command from the repo root.
 
 ## Setup
 
-Requires [uv](https://docs.astral.sh/uv/). Run from the repo root:
-
 ```
 make install
+cp .env.example .env
+ollama pull qwen3-vl:30b
+ollama pull qwen3:32b
+make doctor
 ```
+
+`doctor` checks ffmpeg, the data folder, Ollama, that both models are pulled, and runs a tiny smoke call to each.
 
 ## Run eval
 
@@ -34,6 +38,10 @@ make eval SYSTEM=random
 ```
 make test
 ```
+
+## Swapping models
+
+Models are `<provider>:<model>` specs, split on the first colon: `ollama:qwen3-vl:30b`, `openai:gemma-3-27b` (any OpenAI-compatible server, set `OPENAI_BASE_URL`). Set `DETECTOR_MODEL` / `JUDGE_MODEL` in `.env`.
 
 ## Holdout
 
