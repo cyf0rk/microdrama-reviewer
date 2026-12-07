@@ -1,11 +1,13 @@
 import os
 from pathlib import Path
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from reviewer.frames import duration_s, labeled_frames, tile_frames
 from reviewer.model import ask, model_for
 from reviewer.schema import Category, Issue
+
+MAX_ISSUES = 25
 
 SYSTEM = (
     "You are a content strategist reviewing an AI-generated vertical microdrama episode. "
@@ -24,7 +26,7 @@ For each issue give:
 - description: one sentence
 - severity: "critical" or "minor"
 
-Return JSON with an "issues" list. Return an empty list only if you see no problems."""
+Return JSON with an "issues" list of at most {max_issues} issues, the most important ones, without repeating any. Return an empty list only if you see no problems."""
 
 
 class RawIssue(BaseModel):
@@ -35,7 +37,8 @@ class RawIssue(BaseModel):
 
 
 class NaiveReview(BaseModel):
-    issues: list[RawIssue]
+    # enforced while decoding, otherwise the model lists issues until it runs out of tokens
+    issues: list[RawIssue] = Field(max_length=MAX_ISSUES)
 
 
 def review_naive(video_path: Path, spec: str | None = None) -> list[Issue]:
@@ -45,9 +48,11 @@ def review_naive(video_path: Path, spec: str | None = None) -> list[Issue]:
     duration = duration_s(Path(video_path))
     frames = labeled_frames(video_path, every_s=every_s, max_frames=max_frames)
     step = max(every_s, duration / max_frames)
-    prompt = PROMPT.format(step=step, categories=", ".join(Category.__args__))
+    prompt = PROMPT.format(step=step, categories=", ".join(Category.__args__), max_issues=MAX_ISSUES)
     review = ask(
-        spec, prompt, system=SYSTEM, images=tile_frames([j for _, j in frames]), schema=NaiveReview, task="naive"
+        spec, prompt, system=SYSTEM, images=tile_frames([j for _, j in frames]), schema=NaiveReview, task="naive",
+        # at 0 the model falls into repeating one complaint at 0:00
+        temperature=float(os.environ.get("NAIVE_TEMPERATURE", "0.7")),
     )
     return [
         Issue(
