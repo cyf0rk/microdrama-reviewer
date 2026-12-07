@@ -10,25 +10,29 @@ from reviewer.model import ask, model_for
 from reviewer.schema import Issue
 
 PROMPT = """A content strategist wrote a review note on a microdrama episode. An automated \
-reviewer produced a candidate issue near the same timecode. Do they point at the same problem, \
-meaning the same thing would need to be fixed?
+reviewer wrote an issue near the same timecode. Decide whether they raise the same problem.
+
+They are the same only if an editor who fixed the issue would also have dealt with the note. \
+Being about the same moment, person or object is not enough, and neither is both being vaguely negative. \
+If the note is short or vague ("not clear", "what is this?"), the issue must be about that same kind of \
+problem. If the note only asks for a creative change, the issue must name the weakness that change fixes.
 
 Strategist note:
 {note}
 
-Candidate issue ({category}):
+Issue from the automated reviewer ({category}):
 {issue}
 
-Answer with JSON: {{"same": true or false, "reason": "<one short sentence>"}}"""
+Answer with JSON: {{"reason": "<one short sentence: what each one wants fixed>", "same": true or false}}"""
 
 
 class Verdict(BaseModel):
-    same: bool
     reason: str
+    same: bool
 
 
 def cache_key(spec: str, note: Note, issue: Issue) -> str:
-    raw = json.dumps([spec, note.text, issue.description, issue.category])
+    raw = json.dumps([PROMPT, spec, note.text, issue.description, issue.category])
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
