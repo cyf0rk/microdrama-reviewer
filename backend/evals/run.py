@@ -11,6 +11,7 @@ from evals.judge import make_judge
 from evals.match import MatchResult, match
 from evals.random_baseline import random_expectation, random_issues
 from reviewer.baseline import review_naive
+from reviewer.director import review_episode
 from reviewer.model import USAGE, ModelError, model_for
 from reviewer.pipeline import NAMES, review_detectors
 from reviewer.schema import Issue, format_timecode
@@ -29,7 +30,10 @@ def make_systems(args: argparse.Namespace) -> dict[str, System]:
     def pipeline_system(unit: Unit) -> list[Issue]:
         return review_detectors(unit.video_path, args.detectors, args.detector_model)
 
-    return {"random": random_system, "naive": naive_system, "pipeline": pipeline_system}
+    def director_system(unit: Unit) -> list[Issue]:
+        return review_episode(unit.video_path)
+
+    return {"random": random_system, "naive": naive_system, "pipeline": pipeline_system, "director": director_system}
 
 
 def by_source(issues_hit: list[Issue], issues_missed: list[Issue]) -> dict[str, dict[str, int]]:

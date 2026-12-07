@@ -65,3 +65,13 @@ def test_unknown_detector_is_rejected(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["evals", "--split", "dev", "--detectors", "clarity,nope"])
     with pytest.raises(SystemExit):
         run.main()
+
+
+def test_director_system_uses_review_episode(tmp_path, monkeypatch):
+    import argparse
+
+    seen = []
+    monkeypatch.setattr(run, "review_episode", lambda p: seen.append(p) or [])
+    system = run.make_systems(argparse.Namespace())["director"]
+    unit = Unit("s", "e1", 1, tmp_path / "a.mp4", [Note(5.0, "n")], "dev")
+    assert system(unit) == [] and seen == [tmp_path / "a.mp4"]

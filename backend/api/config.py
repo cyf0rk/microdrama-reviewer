@@ -8,3 +8,4 @@ EXTENSIONS = {".mp4": "video/mp4", ".mov": "video/quicktime", ".webm": "video/we
 
 RESTART_MESSAGE = "The server restarted, please upload again."
 FAILED_MESSAGE = "The review failed. Please try again."
+LIMIT_MESSAGE = "The review limit has been reached."

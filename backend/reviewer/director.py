@@ -1,0 +1,108 @@
+import os
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict
+
+from reviewer.episode import prepare
+from reviewer.model import ask
+from reviewer.schema import Category, Issue, format_timecode
+from reviewer.shotlog import contact_sheet
+
+DEFAULT_MODEL = "anthropic:claude-opus-5-5"
+LIMIT = 20
+SHEET_HEIGHT = 384
+SHOTS_PER_SHEET = 4
+EFFORT = "high"
+# bounds the worst case that is reserved against the spending cap, thinking counts toward it
+MAX_OUTPUT_TOKENS = 32000
+TIMEOUT_S = 900
+# where in the shot each moment falls
+MOMENTS = {"start": 0.1, "middle": 0.5, "end": 0.9}
+
+SYSTEM = (
+    "You are an experienced content strategist reviewing AI-generated vertical microdramas before release. "
+    "Viewers watch on a phone, once, at full speed, and swipe away when a shot is confusing, dull or fake."
+)
+
+PROMPT = """The images are contact sheets of one whole episode, in order. Each row is one shot, labelled "SHOT n"; \
+its three columns are the start, middle and end of the shot.
+
+{shots}
+
+Square brackets mark the words heard during a shot when the sentence runs over several shots. The transcript is \
+automatic and may contain errors. You cannot hear the audio. Viewers may have seen earlier episodes.
+
+Write the notes a strategist would give the editor. You are not a continuity checker: strategists watch like a \
+viewer and ask, shot by shot, "would I keep watching, and do I get it?" In order of how often they complain:
+1. Clarity: at first glance you can't tell what is shown, who or whose hands or whose camera it is, or where we are; \
+or a line mentions a thing, place or event and the picture does not show it.
+2. Pace and purpose: the shot or scene is slow, too long or repeats itself, adds nothing (someone just standing, \
+breathing, looking, walking), or cuts away before it lands.
+3. Character and emotion: the attitude is wrong for who this person is and what they want now (too soft, too calm, not \
+threatening, not annoyed enough), a reaction is missing, or a big moment has no visible cost.
+4. Shot choice: too wide, from behind, nothing in the centre, several similar shots in a row, cuts that do not flow.
+5. Story and dialogue: why would they do, know or say that; a line that is flat or should be cut; a weak opening or ending.
+6. Effects or characters that look fake enough to pull a viewer out.
+
+Leave out misspelled background text, wardrobe, props, hair, floors and wounds that differ between shots, unless any \
+viewer would notice at full speed.
+
+Go through the episode from start to end before choosing. Give at most {limit} notes, best first, ordered by how likely \
+a strategist would write that same note. Each is ONE plain, concrete sentence naming one problem in one shot. For \
+"moment", say whether the problem shows at the start, middle or end of that shot, and for a scene-long problem use the \
+shot where a viewer first feels it."""
+
+
+class _Note(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    shot: int
+    moment: Literal["start", "middle", "end"]
+    category: Category
+    description: str
+    severity: Literal["critical", "minor"]
+
+
+class _Reply(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    issues: list[_Note]
+
+
+def review_episode(video_path: Path, spec: str | None = None) -> list[Issue]:
+    spec = spec or os.environ.get("DIRECTOR_MODEL") or DEFAULT_MODEL
+    video_path = Path(video_path)
+    episode = prepare(video_path)
+    shots = [s for s in episode.shots if not s.is_black]
+    if not shots:
+        return []
+
+    lines = []
+    for s in shots:
+        said = episode.dialogue(s)
+        lines.append(
+            f"SHOT {s.index} [{format_timecode(s.start)} to {format_timecode(s.end)}, {s.duration:.1f}s] "
+            + (f'dialogue: "{said}"' if said else "no dialogue")
+        )
+    images = [
+        contact_sheet(video_path, shots[i : i + SHOTS_PER_SHEET], height=SHEET_HEIGHT)
+        for i in range(0, len(shots), SHOTS_PER_SHEET)
+    ]
+    reply = ask(
+        spec, PROMPT.format(shots="\n".join(lines), limit=LIMIT), system=SYSTEM, images=images, schema=_Reply,
+        timeout=TIMEOUT_S, task="director", effort=EFFORT, max_tokens=MAX_OUTPUT_TOKENS,
+    )
+
+    by_index = {s.index: s for s in shots}
+    issues = []
+    # the schema cannot cap the list, so the cap is applied here, keeping the best first
+    for note in reply.issues[:LIMIT]:
+        shot = by_index.get(note.shot)
+        if shot is None:
+            continue
+        issues.append(
+            Issue(
+                time=shot.start + shot.duration * MOMENTS[note.moment], category=note.category,
+                description=note.description, severity=note.severity, source="director",
+            )
+        )
+    return sorted(issues, key=lambda i: i.time)

@@ -181,3 +181,38 @@ def test_restart_recovery(uploads, clip):
             assert body["status"] == "failed"
             assert body["error"] == "The server restarted, please upload again."
         assert c.get(f"/api/reviews/{ids['done']}").json()["status"] == "done"
+
+
+def test_engine_picks_director_by_default_and_local_on_request(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(engine, "review_episode", lambda p: calls.append(("director", p)) or [])
+    monkeypatch.setattr(engine, "review", lambda p: calls.append(("local", p)) or [])
+    monkeypatch.delenv("REVIEW_ENGINE", raising=False)
+    engine.run_review(tmp_path / "a.mp4")
+    monkeypatch.setenv("REVIEW_ENGINE", "local")
+    engine.run_review(tmp_path / "b.mp4")
+    monkeypatch.setenv("REVIEW_ENGINE", "director")
+    engine.run_review(tmp_path / "c.mp4")
+    assert [c[0] for c in calls] == ["director", "local", "director"]
+    monkeypatch.setenv("REVIEW_ENGINE", "bogus")
+    with pytest.raises(ValueError, match="REVIEW_ENGINE"):
+        engine.run_review(tmp_path / "d.mp4")
+
+
+def test_spending_cap_shows_the_limit_message_other_model_errors_stay_generic(client, clip, monkeypatch):
+    from reviewer.budget import BudgetExceeded
+    from reviewer.model import ModelError
+
+    def limit(path):
+        raise BudgetExceeded("spending cap reached: $9.99 of $10.00 used")
+
+    monkeypatch.setattr(engine, "run_review", limit)
+    body = wait_for(client, upload(client, clip).json()["id"])
+    assert body["status"] == "failed" and body["error"] == config.LIMIT_MESSAGE == "The review limit has been reached."
+
+    def other(path):
+        raise ModelError("ANTHROPIC_API_KEY is not set")
+
+    monkeypatch.setattr(engine, "run_review", other)
+    body = wait_for(client, upload(client, clip).json()["id"])
+    assert body["error"] == config.FAILED_MESSAGE

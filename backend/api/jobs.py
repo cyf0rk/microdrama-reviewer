@@ -6,6 +6,7 @@ import threading
 from pathlib import Path
 
 from api import config, engine
+from reviewer.budget import BudgetExceeded
 
 log = logging.getLogger("api.jobs")
 
@@ -55,6 +56,9 @@ def _process(job_id: str) -> None:
             for i in found
         ]
         write_job(job_id, {**job, "status": "done", "issues": issues})
+    except BudgetExceeded:
+        log.warning("review %s refused, spending cap reached", job_id)
+        write_job(job_id, {**job, "status": "failed", "error": config.LIMIT_MESSAGE})
     except Exception:
         log.exception("review %s failed", job_id)
         write_job(job_id, {**job, "status": "failed", "error": config.FAILED_MESSAGE})

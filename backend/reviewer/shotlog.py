@@ -70,10 +70,10 @@ def _reply_model(count: int) -> type[BaseModel]:
     )
 
 
-def contact_sheet(video_path: Path, shots: list[Shot]) -> bytes:
+def contact_sheet(video_path: Path, shots: list[Shot], height: int | None = None) -> bytes:
     cells: list[bytes] = []
     for shot in shots:
-        jpegs = [j for _, j in shot_frames(video_path, shot, n=3, height=SHEET_HEIGHT)]
+        jpegs = [j for _, j in shot_frames(video_path, shot, n=3, height=height or SHEET_HEIGHT)]
         if not jpegs:
             raise ModelError(f"no frames could be read for shot {shot.index}")
         while len(jpegs) < 3:
