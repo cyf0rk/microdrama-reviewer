@@ -3,10 +3,14 @@ name = "microdrama-reviewer"
 version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
+    "faster-whisper>=1.2.1",
     "httpx>=0.29.0",
+    "numpy>=2.5.5",
+    "opencv-python-headless>=5.1.0.95",
     "pillow>=13.0.0",
     "pydantic>=2",
     "python-dotenv>=1.2.4",
+    "scenedetect>=0.7.4",
 ]
 
 [project.scripts]
@@ -25,3 +29,7 @@ packages = ["reviewer", "evals"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.uv]
+# scenedetect hard-depends on opencv-python, which clashes with the headless build in the same cv2 package dir
+override-dependencies = ["opencv-python; sys_platform == 'never'"]
