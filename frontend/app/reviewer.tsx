@@ -30,7 +30,10 @@ function errorText(status: number, body: string): string {
   return "The upload failed. Please try again.";
 }
 
+const CODE_KEY = "access-code";
+
 export default function Reviewer() {
+  const [code, setCode] = useState("");
   const [id, setId] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [review, setReview] = useState<Review | null>(null);
@@ -46,6 +49,7 @@ export default function Reviewer() {
       setProblem(null);
     };
     sync();
+    setCode(localStorage.getItem(CODE_KEY) ?? "");
     setReady(true);
     window.addEventListener("popstate", sync);
     return () => window.removeEventListener("popstate", sync);
@@ -101,6 +105,8 @@ export default function Reviewer() {
     const req = new XMLHttpRequest();
     xhr.current = req;
     req.open("POST", "/api/reviews");
+    const saved = localStorage.getItem(CODE_KEY);
+    if (saved) req.setRequestHeader("X-Access-Code", saved);
     req.upload.onprogress = (e) => {
       if (e.lengthComputable) setProgress(e.loaded / e.total);
     };
@@ -207,6 +213,17 @@ export default function Reviewer() {
           }}
         />
       </label>
+      <input
+        type="password"
+        className="hint"
+        placeholder="Access code"
+        aria-label="Access code"
+        value={code}
+        onChange={(e) => {
+          setCode(e.target.value);
+          localStorage.setItem(CODE_KEY, e.target.value);
+        }}
+      />
       {problem && (
         <p className="error" role="alert">
           {problem}

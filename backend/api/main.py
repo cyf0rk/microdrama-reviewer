@@ -1,5 +1,7 @@
+import hmac
 import json
 import logging
+import os
 import subprocess
 import uuid
 from contextlib import asynccontextmanager
@@ -141,6 +143,9 @@ def health():
 
 @app.post("/api/reviews", status_code=202)
 async def create_review(request: Request):
+    code = os.environ.get("ACCESS_CODE", "")
+    if code and not hmac.compare_digest(request.headers.get("x-access-code", "").encode(), code.encode()):
+        raise HTTPException(401, "Wrong access code.")
     config.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     declared = request.headers.get("content-length")
     if declared and declared.isdigit() and int(declared) > config.MAX_BYTES + 1024 * 1024:

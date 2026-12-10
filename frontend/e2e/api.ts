@@ -19,7 +19,7 @@ export class ApiProcess {
     return this.child !== null;
   }
 
-  async start() {
+  async start(extraEnv: Record<string, string> = {}) {
     if (this.child) return;
     if (await answers()) throw new Error(`port ${API_PORT} is already served, refusing to reuse it`);
     const child = spawn("uv", ["run", "--project", "../backend", "python", "e2e/server.py"], {
@@ -29,6 +29,7 @@ export class ApiProcess {
         E2E_API_PORT: String(API_PORT),
         E2E_MAX_BYTES: String(MAX_UPLOAD_MB * 1024 * 1024),
         ANTHROPIC_API_KEY: "",
+        ...extraEnv,
       },
       stdio: process.env.E2E_DEBUG ? "inherit" : "ignore",
       // own process group so the whole tree can be signalled

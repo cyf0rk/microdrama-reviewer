@@ -9,7 +9,7 @@ from reviewer.watcher import review_video
 
 def run_review(path: Path) -> list[Issue]:
     # the only place the API touches the review engines, chosen per call so it can be switched without a code change
-    engine = os.environ.get("REVIEW_ENGINE", "director").strip().lower()
+    engine = os.environ.get("REVIEW_ENGINE", "watcher").strip().lower()
     if engine == "director":
         return review_episode(path)
     if engine == "local":
