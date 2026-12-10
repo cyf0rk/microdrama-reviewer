@@ -133,3 +133,29 @@ test("cancelling a slow upload returns to the start and leaves nothing behind", 
   await chooseFile(page, makeClip(scenario().id));
   await expect(page.getByRole("heading", { name: "3 notes" })).toBeVisible();
 });
+
+test.describe("access code", () => {
+  test("a wrong code is refused with the server's message, the right one is accepted", async ({ page, api }) => {
+    await api.stop();
+    await api.start({ ACCESS_CODE: "open-sesame" });
+    try {
+      const before = uploadedFiles();
+      await page.goto("/");
+      const s = scenario();
+      await page.getByLabel("Access code").fill("nope");
+      await chooseFile(page, s.clip());
+      await expectRejected(page, "Wrong access code.");
+      await expectNoLeftovers(before);
+
+      await page.getByLabel("Access code").fill("open-sesame");
+      await chooseFile(page, s.clip());
+      await expect(page.getByRole("heading", { name: "3 notes" })).toBeVisible();
+
+      await page.goto("/");
+      await expect(page.getByLabel("Access code")).toHaveValue("open-sesame");
+    } finally {
+      await api.stop();
+      await api.start();
+    }
+  });
+});

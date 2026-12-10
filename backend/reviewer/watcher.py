@@ -9,8 +9,8 @@ from reviewer.episode import prepare
 from reviewer.model import USAGE, ModelError, PaidModelError, parse_spec
 from reviewer.schema import Issue
 
-DEFAULT_MODEL = "gemini:gemini-3.8-flash"
-DEFAULT_FPS = 1.0
+DEFAULT_MODEL = "gemini:gemini-3.1-pro-preview"
+DEFAULT_FPS = 2.0
 PROXY_HEIGHT = 720
 MAX_OUTPUT_TOKENS = 32000
 TIMEOUT_S = 900
@@ -33,6 +33,11 @@ strategist would write each."""
 PROMPT = (
     INTRO + director.TRANSCRIPT_NOTE + director.EARLIER_EPISODES_NOTE + AUDIO + director.STRATEGIST
     + director.CONSISTENCY.replace("in the images", "in the video")
+)
+PROMPT += (
+    "\n\nGive the full {limit} general notes. Watch frame by frame for short glitches, faces, hands and objects "
+    "that change, and moments where the story or emotion does not land; there are almost always more problems "
+    "than you first see."
 )
 
 

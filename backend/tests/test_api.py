@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from api import config, engine
+from api import config, engine, main
 from api.main import app
 from reviewer.schema import Issue
 
@@ -183,8 +183,9 @@ def test_restart_recovery(uploads, clip):
         assert c.get(f"/api/reviews/{ids['done']}").json()["status"] == "done"
 
 
-def test_engine_picks_director_by_default_and_local_on_request(monkeypatch, tmp_path):
+def test_engine_picks_watcher_by_default_and_others_on_request(monkeypatch, tmp_path):
     calls = []
+    monkeypatch.setattr(engine, "review_video", lambda p: calls.append(("watcher", p)) or [])
     monkeypatch.setattr(engine, "review_episode", lambda p: calls.append(("director", p)) or [])
     monkeypatch.setattr(engine, "review", lambda p: calls.append(("local", p)) or [])
     monkeypatch.delenv("REVIEW_ENGINE", raising=False)
@@ -193,7 +194,7 @@ def test_engine_picks_director_by_default_and_local_on_request(monkeypatch, tmp_
     engine.run_review(tmp_path / "b.mp4")
     monkeypatch.setenv("REVIEW_ENGINE", "director")
     engine.run_review(tmp_path / "c.mp4")
-    assert [c[0] for c in calls] == ["director", "local", "director"]
+    assert [c[0] for c in calls] == ["watcher", "local", "director"]
     monkeypatch.setenv("REVIEW_ENGINE", "bogus")
     with pytest.raises(ValueError, match="REVIEW_ENGINE"):
         engine.run_review(tmp_path / "d.mp4")
@@ -216,3 +217,60 @@ def test_spending_cap_shows_the_limit_message_other_model_errors_stay_generic(cl
     monkeypatch.setattr(engine, "run_review", other)
     body = wait_for(client, upload(client, clip).json()["id"])
     assert body["error"] == config.FAILED_MESSAGE
+
+
+def test_access_code_unset_allows_upload(client, clip, uploads, monkeypatch):
+    monkeypatch.delenv("ACCESS_CODE", raising=False)
+    monkeypatch.setattr(engine, "run_review", lambda p: [])
+    assert upload(client, clip).status_code == 202
+
+
+def test_access_code_right_is_accepted(client, clip, uploads, monkeypatch):
+    monkeypatch.setenv("ACCESS_CODE", "open-sesame")
+    monkeypatch.setattr(engine, "run_review", lambda p: [])
+    with open(clip, "rb") as f:
+        r = client.post("/api/reviews", files={"file": ("clip.mp4", f, "video/mp4")}, headers={"X-Access-Code": "open-sesame"})
+    assert r.status_code == 202
+
+
+@pytest.mark.parametrize("headers", [{}, {"X-Access-Code": "nope"}, {"X-Access-Code": ""}])
+def test_access_code_wrong_or_missing_is_401_and_saves_nothing(client, clip, uploads, monkeypatch, headers):
+    monkeypatch.setenv("ACCESS_CODE", "open-sesame")
+    with open(clip, "rb") as f:
+        r = client.post("/api/reviews", files={"file": ("clip.mp4", f, "video/mp4")}, headers=headers)
+    assert r.status_code == 401 and r.json() == {"detail": "Wrong access code."}
+    assert not uploads.exists() or list(uploads.iterdir()) == []
+
+
+# every test starts with no wrong guesses counted
+@pytest.fixture(autouse=True)
+def fresh_guard(monkeypatch):
+    g = main.CodeGuard()
+    monkeypatch.setattr(main, "guard", g)
+    return g
+
+
+def post_with(client, clip, code):
+    with open(clip, "rb") as f:
+        return client.post("/api/reviews", files={"file": ("clip.mp4", f, "video/mp4")}, headers={"X-Access-Code": code})
+
+
+def test_three_wrong_codes_lock_everyone_out_for_a_minute(client, clip, uploads, monkeypatch, fresh_guard):
+    monkeypatch.setenv("ACCESS_CODE", "open-sesame")
+    monkeypatch.setattr(engine, "run_review", lambda p: [])
+    now = [1000.0]
+    monkeypatch.setattr(main.time, "monotonic", lambda: now[0])
+    assert [post_with(client, clip, "nope").status_code for _ in range(3)] == [401, 401, 401]
+    r = post_with(client, clip, "open-sesame")
+    assert r.status_code == 429 and r.json() == {"detail": "Too many wrong codes. Try again in 60 seconds."}
+    now[0] += 59.5
+    assert post_with(client, clip, "open-sesame").status_code == 429
+    now[0] += 1
+    assert post_with(client, clip, "open-sesame").status_code == 202
+
+
+def test_right_code_resets_the_count(client, clip, uploads, monkeypatch, fresh_guard):
+    monkeypatch.setenv("ACCESS_CODE", "open-sesame")
+    monkeypatch.setattr(engine, "run_review", lambda p: [])
+    codes = ["nope", "nope", "open-sesame", "nope", "nope", "open-sesame"]
+    assert [post_with(client, clip, c).status_code for c in codes] == [401, 401, 202, 401, 401, 202]

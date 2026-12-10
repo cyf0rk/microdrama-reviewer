@@ -27,7 +27,7 @@ def clip(path: Path, seconds=2) -> Path:
     return path
 
 
-def answer(*notes, consistency=(), status="completed", text=None, tin=1000, tout=300, thoughts=200, errors=None):
+def answer(*notes, consistency=(), reason="STOP", text=None, tin=1000, tout=300, thoughts=200):
     body = text if text is not None else json.dumps(
         {
             "issues": [
@@ -39,17 +39,14 @@ def answer(*notes, consistency=(), status="completed", text=None, tin=1000, tout
             ],
         }
     )
-    out = {
-        "status": status,
-        "steps": [
-            {"type": "thought", "content": [{"type": "text", "text": "ignored"}]},
-            {"type": "model_output", "content": [{"type": "text", "text": body}]},
-        ],
-        "usage": {"total_input_tokens": tin, "total_output_tokens": tout, "total_thought_tokens": thoughts},
-    }
-    if errors:
-        out["errors"] = errors
-    return out
+    half = len(body) // 2
+    chunks = [
+        {"candidates": [{"content": {"parts": [{"text": "ignored", "thought": True}, {"text": body[:half]}]}}],
+         "usageMetadata": {"promptTokenCount": tin, "candidatesTokenCount": 1}},
+        {"candidates": [{"finishReason": reason, "content": {"parts": [{"text": body[half:]}]}}],
+         "usageMetadata": {"promptTokenCount": tin, "candidatesTokenCount": tout, "thoughtsTokenCount": thoughts}},
+    ]
+    return "".join(f"data: {json.dumps(c)}\r\n\r\n" for c in chunks)
 
 
 class Net:
@@ -77,7 +74,6 @@ def env(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", KEY)
     monkeypatch.delenv("WATCHER_FPS", raising=False)
     monkeypatch.delenv("WATCHER_MODEL", raising=False)
-    monkeypatch.delenv("GEMINI_API_REVISION", raising=False)
 
 
 @pytest.fixture
@@ -96,7 +92,7 @@ def setup(env, monkeypatch, tmp_path):
 
 
 def ok(*a, **kw):
-    return httpx.Response(200, json=answer(*a, **kw))
+    return httpx.Response(200, text=answer(*a, **kw))
 
 
 def ledger(pool=None) -> float:
@@ -108,27 +104,26 @@ def test_request_shape(setup, monkeypatch):
     monkeypatch.setenv("WATCHER_FPS", "2")
     watcher.review_video(setup["video"])
     (req,) = net.requests
-    assert str(req.url) == gemini.URL and KEY not in str(req.url)
+    assert str(req.url) == gemini.URL.format(name="gemini-3.1-pro-preview") and KEY not in str(req.url)
     assert req.headers["x-goog-api-key"] == KEY
     body = net.json()
-    assert body["model"] == "gemini-3.8-flash" and body["store"] is False
-    video, text = body["input"]
-    assert video["type"] == "video" and video["mime_type"] == "video/mp4" and video["resolution"] == "high"
-    assert video["processing"] == {"type": "static", "fps": 2.0}
-    assert len(base64.b64decode(video["data"])) > 1000
-    assert text["type"] == "text" and "watching one whole episode as a video" in text["text"]
-    assert body["system_instruction"] == director.SYSTEM
-    assert body["generation_config"]["max_output_tokens"] == watcher.MAX_OUTPUT_TOKENS
-    fmt = body["response_format"]
-    assert fmt["mime_type"] == "application/json" and fmt["schema"]["additionalProperties"] is False
-    assert set(fmt["schema"]["properties"]) == {"issues", "consistency"}
+    video, text = body["contents"][0]["parts"]
+    assert video["inlineData"]["mimeType"] == "video/mp4" and video["videoMetadata"] == {"fps": 2.0}
+    assert len(base64.b64decode(video["inlineData"]["data"])) > 1000
+    assert "watching one whole episode as a video" in text["text"]
+    assert body["systemInstruction"]["parts"] == [{"text": director.SYSTEM}]
+    config = body["generationConfig"]
+    assert config["maxOutputTokens"] == watcher.MAX_OUTPUT_TOKENS and config["mediaResolution"] == "MEDIA_RESOLUTION_HIGH"
+    assert config["responseMimeType"] == "application/json"
+    assert config["responseJsonSchema"]["additionalProperties"] is False
+    assert set(config["responseJsonSchema"]["properties"]) == {"issues", "consistency"}
     assert KEY not in req.content.decode()
 
 
-def test_default_fps_is_one_and_bad_fps_refuses(setup, monkeypatch):
+def test_default_fps_is_two_and_bad_fps_refuses(setup, monkeypatch):
     net = Net(monkeypatch, ok())
     watcher.review_video(setup["video"])
-    assert net.json()["input"][0]["processing"]["fps"] == 1.0
+    assert net.json()["contents"][0]["parts"][0]["videoMetadata"]["fps"] == 2.0
     for bad in ["0", "25", "x", "-1"]:
         monkeypatch.setenv("WATCHER_FPS", bad)
         with pytest.raises(ModelError, match="WATCHER_FPS"):
@@ -184,7 +179,7 @@ def test_black_shots_are_dropped_and_no_shots_means_no_call(setup, monkeypatch):
     net = Net(monkeypatch, ok((2, "start"), (3, "start")))
     issues = watcher.review_video(setup["video"])
     assert [i.description for i in issues] == ["d3"]
-    assert "SHOT 2 " not in net.json()["input"][1]["text"]
+    assert "SHOT 2 " not in net.json()["contents"][0]["parts"][1]["text"]
     setup["episode"] = make_episode(n=1, black=(0,))
     assert watcher.review_video(setup["video"]) == []
     assert len(net.requests) == 1
@@ -193,7 +188,7 @@ def test_black_shots_are_dropped_and_no_shots_means_no_call(setup, monkeypatch):
 def test_prompt_has_shots_audio_and_no_false_claims(setup, monkeypatch):
     net = Net(monkeypatch, ok())
     watcher.review_video(setup["video"])
-    text = net.json()["input"][1]["text"]
+    text = net.json()["contents"][0]["parts"][1]["text"]
     assert 'SHOT 0 [0:00.0 to 0:10.0, 10.0s] dialogue: "hello"' in text
     assert "SHOT 1 [0:10.0 to 0:20.0, 10.0s] no dialogue" in text
     for word in ["intonation", "music", "lip-sync", "give at most 20 notes", "at most 6 separate notes"]:
@@ -234,22 +229,21 @@ def test_cost_is_settled_to_actual_usage_and_recorded(setup, monkeypatch):
     Net(monkeypatch, ok(tin=10000, tout=1000, thoughts=2000))
     monkeypatch.setattr(gemini, "date", type("D", (date,), {"today": staticmethod(lambda: date(2026, 12, 7))}))
     watcher.review_video(setup["video"])
-    expected = (10000 * 0.75 + 3000 * 3.75) / 1e6
+    expected = (10000 * 2.5 + 3000 * 15.0) / 1e6
     assert ledger() == pytest.approx(expected)
     assert USAGE.totals()["cost_usd"] == pytest.approx(expected)
     assert USAGE.records[0]["task"] == "watcher" and USAGE.records[0]["tokens_out"] == 3000
 
 
 @pytest.mark.parametrize(
-    "status,word", [("incomplete", "cut off"), ("failed", "blocked"), ("completed", "empty")]
+    "reason,word", [("MAX_TOKENS", "cut off"), ("SAFETY", "blocked"), ("STOP", "empty")]
 )
-def test_blocked_truncated_and_empty_are_errors_that_still_cost(setup, monkeypatch, status, word):
+def test_blocked_truncated_and_empty_are_errors_that_still_cost(setup, monkeypatch, reason, word):
     text = "" if word == "empty" else "{}"
-    errors = [{"code": "x", "message": "m"}] if status == "failed" else None
-    Net(monkeypatch, httpx.Response(200, json=answer(status=status, text=text, tin=1000, tout=100, thoughts=0, errors=errors)))
+    Net(monkeypatch, httpx.Response(200, text=answer(reason=reason, text=text, tin=1000, tout=100, thoughts=0)))
     with pytest.raises(PaidModelError, match=word):
         watcher.review_video(setup["video"])
-    cost = (1000 * 0.75 + 100 * 3.75) / 1e6
+    cost = (1000 * 2.5 + 100 * 15.0) / 1e6
     assert USAGE.totals()["cost_usd"] == pytest.approx(cost)
     assert ledger() == pytest.approx(cost)
 
@@ -266,13 +260,13 @@ def test_timeout_keeps_the_reservation_and_never_retries(setup, monkeypatch):
     with pytest.raises(ModelError, match="ReadTimeout") as err:
         watcher.review_video(setup["video"])
     assert len(net.requests) == 1
-    assert ledger() >= watcher.MAX_OUTPUT_TOKENS * 3.75 / 1e6
+    assert ledger() >= watcher.MAX_OUTPUT_TOKENS * 15.0 / 1e6
     assert USAGE.totals()["calls"] == 0 and KEY not in str(err.value)
 
 
 def test_server_error_keeps_reservation_but_client_error_releases_it(setup, monkeypatch):
-    Net(monkeypatch, httpx.Response(503, text="busy"))
-    with pytest.raises(ModelError, match="503"):
+    Net(monkeypatch, httpx.Response(500, text="broken"))
+    with pytest.raises(ModelError, match="500"):
         watcher.review_video(setup["video"])
     kept = ledger()
     assert kept > 0
@@ -280,6 +274,10 @@ def test_server_error_keeps_reservation_but_client_error_releases_it(setup, monk
     with pytest.raises(ModelError, match="400") as err:
         watcher.review_video(setup["video"])
     assert ledger() == pytest.approx(kept) and KEY not in str(err.value)
+    Net(monkeypatch, httpx.Response(503, json={"error": {"code": "service_unavailable"}}))
+    with pytest.raises(ModelError, match="503 .service_unavailable"):
+        watcher.review_video(setup["video"])
+    assert ledger() == pytest.approx(kept)
 
 
 def test_cap_refuses_before_any_request(setup, monkeypatch):
@@ -323,6 +321,8 @@ def test_corrupt_gemini_ledger_refuses(setup, monkeypatch):
 def test_price_depends_on_the_date():
     assert gemini.prices("gemini-3.8-flash", date(2026, 12, 31)) == (0.75, 3.75)
     assert gemini.prices("gemini-3.8-flash", date(2027, 1, 1)) == (1.50, 7.50)
+    assert gemini.prices("gemini-3.1-pro-preview", date(2026, 12, 31)) == (2.50, 15.0)
+    assert gemini.prices("gemini-3.1-pro-preview", date(2027, 1, 1)) == (2.50, 15.0)
     with pytest.raises(ModelError, match="no price"):
         gemini.prices("gemini-9", date(2026, 12, 31))
 
