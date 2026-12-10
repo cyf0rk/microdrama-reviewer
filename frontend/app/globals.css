@@ -202,3 +202,22 @@ ol {
     margin: 0 auto;
   }
 }
+
+.code {
+  display: block;
+  width: 14rem;
+  max-width: 100%;
+  margin: 0 auto 0.75rem;
+  padding: 0.55rem 0.75rem;
+  font: inherit;
+  color: var(--fg);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  text-align: center;
+}
+
+.code:focus-visible {
+  outline: 3px solid #f0a000;
+  outline-offset: 2px;
+}

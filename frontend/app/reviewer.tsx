@@ -201,6 +201,17 @@ export default function Reviewer() {
     >
       <p>Drop a video here to review it</p>
       <p className="hint">mp4, mov, webm or m4v, up to 500 MB and 10 minutes</p>
+      <input
+        type="password"
+        className="code"
+        placeholder="Access code"
+        aria-label="Access code"
+        value={code}
+        onChange={(e) => {
+          setCode(e.target.value);
+          localStorage.setItem(CODE_KEY, e.target.value);
+        }}
+      />
       <label className="button">
         Choose a video
         <input
@@ -213,17 +224,6 @@ export default function Reviewer() {
           }}
         />
       </label>
-      <input
-        type="password"
-        className="hint"
-        placeholder="Access code"
-        aria-label="Access code"
-        value={code}
-        onChange={(e) => {
-          setCode(e.target.value);
-          localStorage.setItem(CODE_KEY, e.target.value);
-        }}
-      />
       {problem && (
         <p className="error" role="alert">
           {problem}

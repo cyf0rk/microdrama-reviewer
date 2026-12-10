@@ -1,8 +1,11 @@
 import hmac
 import json
 import logging
+import math
 import os
 import subprocess
+import threading
+import time
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -16,6 +19,35 @@ from python_multipart.multipart import MultipartParser, parse_options_header
 from api import config, jobs
 
 log = logging.getLogger("api")
+
+MAX_WRONG_CODES = 3
+LOCKOUT_S = 60
+
+
+class CodeGuard:
+    # one lock for everyone, because behind the tunnel a client's address can be faked in headers
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.wrong = 0
+        self.locked_until = 0.0
+
+    def check(self, given: str, code: str) -> None:
+        with self.lock:
+            wait = self.locked_until - time.monotonic()
+            # checked before the code, so guessing during a lockout teaches nothing
+            if wait > 0:
+                raise HTTPException(429, f"Too many wrong codes. Try again in {math.ceil(wait)} seconds.")
+            if hmac.compare_digest(given.encode(), code.encode()):
+                self.wrong = 0
+                return
+            self.wrong += 1
+            if self.wrong >= MAX_WRONG_CODES:
+                self.wrong = 0
+                self.locked_until = time.monotonic() + LOCKOUT_S
+        raise HTTPException(401, "Wrong access code.")
+
+
+guard = CodeGuard()
 
 BAD_FILE = "That file could not be read as a video. Please upload an mp4, mov, webm or m4v file."
 
@@ -144,8 +176,8 @@ def health():
 @app.post("/api/reviews", status_code=202)
 async def create_review(request: Request):
     code = os.environ.get("ACCESS_CODE", "")
-    if code and not hmac.compare_digest(request.headers.get("x-access-code", "").encode(), code.encode()):
-        raise HTTPException(401, "Wrong access code.")
+    if code:
+        guard.check(request.headers.get("x-access-code", ""), code)
     config.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     declared = request.headers.get("content-length")
     if declared and declared.isdigit() and int(declared) > config.MAX_BYTES + 1024 * 1024:
